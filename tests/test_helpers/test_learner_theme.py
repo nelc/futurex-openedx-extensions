@@ -512,8 +512,11 @@ DAY = datetime.timedelta(days=1)
     ({'invitation_only': None}, 0, 'open'),
     ({'invitation_only': True, 'enrollment_end': NOW - DAY}, 0, 'closed'),
     ({'invitation_only': True, 'end': NOW - DAY}, 0, 'closed'),
-    ({'invitation_only': True, 'enrollment_start': NOW + DAY}, 0, 'upcoming'),
+    ({'invitation_only': True, 'enrollment_start': NOW + DAY}, 0, 'invite_only'),
     ({'invitation_only': True, 'max_student_enrollments_allowed': 5}, 5, 'full'),
+    ({'enrollment_start': NOW + DAY, 'max_student_enrollments_allowed': 5}, 5, 'full'),
+    ({'enrollment_start': NOW + DAY, 'max_student_enrollments_allowed': 5}, 4, 'upcoming'),
+    ({'invitation_only': True, 'enrollment_start': NOW + DAY, 'max_student_enrollments_allowed': 5}, 5, 'full'),
     ({'invitation_only': True, 'max_student_enrollments_allowed': 5}, 4, 'invite_only'),
 ])
 def test_get_program_status(fields, active_enrollments, expected):

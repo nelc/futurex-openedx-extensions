@@ -452,8 +452,9 @@ def get_course_units_count(course_key: Any) -> int:
 
 def get_program_status(course: CourseOverview, active_enrollments: int, now_time: Any = None) -> str:
     """
-    Return the enrollment status of the course: closed (enrollment ended or course ended), upcoming (enrollment not
-    started), full (max_student_enrollments_allowed reached), invite_only (the course is invitation-only), else open.
+    Return the enrollment status of the course, the first that applies of: closed (enrollment ended or course ended),
+    full (max_student_enrollments_allowed reached), invite_only (the course is invitation-only), upcoming (enrollment
+    not started), else open.
 
     :param course: The course
     :type course: CourseOverview
@@ -467,13 +468,13 @@ def get_program_status(course: CourseOverview, active_enrollments: int, now_time
     now_time = now_time or now()
     if (course.enrollment_end and course.enrollment_end <= now_time) or (course.end and course.end <= now_time):
         return PROGRAM_STATUS_CLOSED
-    if course.enrollment_start and course.enrollment_start > now_time:
-        return PROGRAM_STATUS_UPCOMING
     max_allowed = course.max_student_enrollments_allowed
     if max_allowed and active_enrollments >= max_allowed:
         return PROGRAM_STATUS_FULL
     if getattr(course, 'invitation_only', False) is True:
         return PROGRAM_STATUS_INVITE_ONLY
+    if course.enrollment_start and course.enrollment_start > now_time:
+        return PROGRAM_STATUS_UPCOMING
     return PROGRAM_STATUS_OPEN
 
 

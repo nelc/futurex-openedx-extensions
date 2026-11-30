@@ -3477,7 +3477,7 @@ docs_src = {
             'Public. Returns the programs (courses listed in the catalogue, i.e. catalog visibility `both`, whose '
             'enrollment is open or that have not ended) and the course categories of the tenant served on the '
             'request\'s site. A program\'s `category_ids` are ids of `categories`. `status` is one of `closed`, '
-            '`upcoming`, `full`, `invite_only` (the course is invitation-only), `open`, in that order of precedence; '
+            '`full`, `invite_only` (the course is invitation-only), `upcoming`, `open`, in that order of precedence; '
             'treat an unknown value as `open`. `price` is the lowest price among '
             'the course\'s paid modes with its `currency`; both are null for a free course. `enrolled` is true for '
             'the signed-in user\'s own active enrollments. The tenant\'s catalogue is cached for a short time '
