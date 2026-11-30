@@ -14,6 +14,11 @@ Change Log
 Unreleased
 **********
 
+* Learner theme, QA round. The program ``status`` gains ``invite_only`` (an invitation-only course that is not
+  closed, upcoming or full); consumers treat an unknown status as ``open``. ``learner/v1/programs/`` ``user`` gains
+  ``sso_linked`` (the account has a linked third-party-auth identity). ``theme/v1/shell/``: a nav or footer link
+  without an English title gets the theme's own English title when it is one of the theme's known pages, and the
+  English ``site_name`` falls back to the tenant's ``PLATFORM_NAME_EN`` before ``PLATFORM_NAME``. No migration.
 * Tenant registration fields. New endpoint ``config/v1/registration_fields/<tenant_id>/`` reads and writes a
   tenant's custom registration fields (name, ar/en label, required/optional/hidden, dropdown options) as one
   validated set; writes are for system staff only. Learner responses (learners list, learner info, learners of a

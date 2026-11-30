@@ -23,6 +23,7 @@ from futurex_openedx_extensions.helpers.learner_theme import (
     get_learner_theme_shell,
     get_request_tenant_id,
     invalidate_course_catalog,
+    is_sso_linked,
 )
 from futurex_openedx_extensions.helpers.models import CourseLearnerMeta
 from futurex_openedx_extensions.helpers.permissions import FXHasTenantAllCoursesAccess
@@ -81,7 +82,10 @@ class LearnerThemeMyProgramsView(APIView):
         """GET /api/fx/learner/v1/programs/"""
         if not get_request_tenant_id(request):
             return tenant_not_found_response()
-        return Response(get_learner_programs(request))
+        programs = get_learner_programs(request)
+        # Here and not in get_learner_user_info: that one also feeds the header menu of every signed-in LMS page
+        programs['user'] = {**programs['user'], 'sso_linked': is_sso_linked(request.user)}
+        return Response(programs)
 
 
 @docs('LearnerThemeMyCertificatesView.get')

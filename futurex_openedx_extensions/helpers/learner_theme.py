@@ -4,6 +4,7 @@ Learner theme (fx-learner) helpers: the data behind the learner theme's Mako tem
 Everything here is scoped to ONE tenant: the tenant of the request's site (`request.site.domain`), the same way
 `get_config_current_request` finds it. Courses belong to the tenant through its `course_org_filter`.
 """
+# pylint: disable=too-many-lines
 from __future__ import annotations
 
 import logging
@@ -25,6 +26,7 @@ from opaque_keys import InvalidKeyError
 from opaque_keys.edx.keys import CourseKey
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
 from openedx.core.djangoapps.content.learning_sequences.api import get_course_outline
+from social_django.models import UserSocialAuth
 
 from futurex_openedx_extensions.helpers import constants as cs
 from futurex_openedx_extensions.helpers.caching import cache_dict, invalidate_learner_theme_catalog
@@ -55,6 +57,7 @@ PROGRAM_STATUS_OPEN = 'open'
 PROGRAM_STATUS_UPCOMING = 'upcoming'
 PROGRAM_STATUS_FULL = 'full'
 PROGRAM_STATUS_CLOSED = 'closed'
+PROGRAM_STATUS_INVITE_ONLY = 'invite_only'
 
 UNITS_CACHE_TIMEOUT = 3600
 
@@ -91,6 +94,30 @@ FX_PAGE_PATHS = {
     'press': 'press',
     'media-kit': 'media-kit',
 }
+
+# English titles of the learner theme's own pages, for a nav/footer link the tenant gave no English title. By page
+# name, and by the Arabic title the tenant typed (an external link has no page name).
+KNOWN_PAGE_TITLES_EN = {
+    'home': 'Home',
+    'courses': 'Training programs',
+    'about-us': 'About the platform',
+    'contact-us': 'Contact us',
+    'faq': 'Frequently asked questions',
+    'terms': 'Terms and conditions',
+    'privacy': 'Privacy policy',
+}
+KNOWN_ARABIC_TITLES_EN = {
+    'الرئيسية': 'Home',
+    'البرامج التدريبية': 'Training programs',
+    'عن المنصة': 'About the platform',
+    'تواصل معنا': 'Contact us',
+    'الاسئلة الشائعة': 'Frequently asked questions',
+    'الشروط والاحكام': 'Terms and conditions',
+    'سياسة الخصوصية': 'Privacy policy',
+    'دليل المتدرب': 'Trainee guide',
+}
+ARABIC_MARKS = re.compile('[\u064b-\u0652\u0670\u0640]')  # tashkeel and tatweel
+ARABIC_ALEF_FORMS = re.compile('[\u0623\u0625\u0622]')  # hamza and madda forms of alef
 
 LEARNER_THEME_URLS = {
     'home': '/',
@@ -189,6 +216,33 @@ def resolve_link(link: Any, custom_pages: Dict[str, str]) -> str | None:
     return None
 
 
+def get_known_link_title_en(page: Any, title_ar: Any) -> str:
+    """
+    Return the learner theme's own English title of a known page, for a nav/footer link without an English title:
+    looked up by the Arabic title the tenant typed (diacritics, tatweel, hamza forms and extra spaces ignored), then
+    by the page name. '' for a link that is not one of the theme's known pages, so a custom link keeps the tenant's
+    text.
+
+    :param page: The link's page name (`home`, `courses`, `external_link`, ...)
+    :type page: Any
+    :param title_ar: The link's Arabic title
+    :type title_ar: Any
+    :return: The English title, or ''
+    :rtype: str
+    """
+    normalised = ' '.join(
+        ARABIC_ALEF_FORMS.sub('\u0627', ARABIC_MARKS.sub('', title_ar if isinstance(title_ar, str) else '')).split()
+    )
+    return KNOWN_ARABIC_TITLES_EN.get(normalised) or KNOWN_PAGE_TITLES_EN.get(page if isinstance(page, str) else '', '')
+
+
+def _link_title(section: Dict[str, Any]) -> Dict[str, str]:
+    """Return the {ar, en} title of a link section; an empty English title is filled for the theme's known pages."""
+    title = _i18n(section.get('link_title'))
+    title['en'] = title['en'] or get_known_link_title_en(section.get('page'), title['ar'])
+    return title
+
+
 def _link_items(sections: Any, custom_pages: Dict[str, str]) -> List[Dict[str, Any]]:
     """Return the valid link sections as [{title, url, new_tab}]."""
     result = []
@@ -196,7 +250,7 @@ def _link_items(sections: Any, custom_pages: Dict[str, str]) -> List[Dict[str, A
         url = resolve_link(section, custom_pages)
         if url:
             result.append({
-                'title': _i18n(section.get('link_title')),
+                'title': _link_title(section),
                 'url': url,
                 'new_tab': bool(section.get('new_tab')),
             })
@@ -224,8 +278,10 @@ def get_learner_theme_shell(tenant_id: int) -> Dict[str, Any]:
     Return the header/footer shell of the tenant's learner pages, from PUBLISHED values only. Cached per tenant and
     cleared together with the tenant's readable config cache.
 
-    The brand is never empty: `site_name` falls back to the platform name and `short_name` to `site_name`, per
-    language. `help_url` is the tenant's `entity_identity.help_link`, else its FAQ page. `brand_color` is never empty:
+    The brand is never empty: `site_name` falls back to the platform name (English: the tenant's `PLATFORM_NAME_EN`
+    first) and `short_name` to `site_name`, per language. A nav/footer link without an English title gets the
+    theme's own English title when it is one of the theme's known pages (`get_known_link_title_en`).
+    `help_url` is the tenant's `entity_identity.help_link`, else its FAQ page. `brand_color` is never empty:
     the tenant's own visual_identity primary colour, else the design colour (`get_effective_brand_color`). URLs
     taken from the tenant config are sanitised
     (`safe_url`): an unsafe nav/footer link is omitted, an unsafe `site_url` is None.
@@ -250,8 +306,9 @@ def get_learner_theme_shell(tenant_id: int) -> Dict[str, Any]:
         if isinstance(page, dict) and page.get('key') and page.get('url_slug')
     }
     platform_name = lms_configs.get('PLATFORM_NAME') or lms_configs.get('platform_name') or ''
+    fallback_name = {'ar': platform_name, 'en': lms_configs.get('PLATFORM_NAME_EN') or platform_name}
     site_name = {
-        lang: name or platform_name
+        lang: name or fallback_name[lang]
         for lang, name in _i18n(_config_value(lms_configs, 'theme_v2.platform_settings.site_name', {})).items()
     }
     languages = language.get('languages') if isinstance(language.get('languages'), list) else []
@@ -396,7 +453,7 @@ def get_course_units_count(course_key: Any) -> int:
 def get_program_status(course: CourseOverview, active_enrollments: int, now_time: Any = None) -> str:
     """
     Return the enrollment status of the course: closed (enrollment ended or course ended), upcoming (enrollment not
-    started), full (max_student_enrollments_allowed reached), else open.
+    started), full (max_student_enrollments_allowed reached), invite_only (the course is invitation-only), else open.
 
     :param course: The course
     :type course: CourseOverview
@@ -415,6 +472,8 @@ def get_program_status(course: CourseOverview, active_enrollments: int, now_time
     max_allowed = course.max_student_enrollments_allowed
     if max_allowed and active_enrollments >= max_allowed:
         return PROGRAM_STATUS_FULL
+    if getattr(course, 'invitation_only', False) is True:
+        return PROGRAM_STATUS_INVITE_ONLY
     return PROGRAM_STATUS_OPEN
 
 
@@ -748,6 +807,19 @@ def get_learner_user_info(user: Any) -> Dict[str, Any]:
         'arabic_name': extract_arabic_name_from_user(user) or None,
         'masked_email': mask_email(user.email),
     }
+
+
+def is_sso_linked(user: Any) -> bool:
+    """
+    Return True when the account has a linked third-party-auth identity (SAML such as Nafath, or any other
+    provider), on any tenant: the profile name is one per account, so a link made anywhere explains it. One query.
+
+    :param user: The user
+    :type user: Any
+    :return: True if linked
+    :rtype: bool
+    """
+    return UserSocialAuth.objects.filter(user_id=user.id).exists()
 
 
 def _percent(value: Any) -> int:
