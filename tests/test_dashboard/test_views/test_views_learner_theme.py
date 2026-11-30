@@ -13,7 +13,9 @@ from eox_tenant.models import TenantConfig
 from opaque_keys.edx.keys import CourseKey
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
 from rest_framework import status as http_status
+from social_django.models import UserSocialAuth
 
+from futurex_openedx_extensions.helpers.learner_theme import get_learner_user_info
 from futurex_openedx_extensions.helpers.models import CourseLearnerMeta
 from tests.test_dashboard.test_mixins import BaseTestViewMixin
 
@@ -168,7 +170,10 @@ class TestLearnerThemeMyProgramsView(LearnerThemeViewMixin):
         tenant3 = self.get(host='s3.sample.com').data
 
         self.assertEqual(set(tenant1), {'user', 'stats', 'resume', 'results'})
-        self.assertEqual(set(tenant1['user']), {'full_name', 'first_name', 'arabic_name', 'masked_email'})
+        self.assertEqual(
+            set(tenant1['user']), {'full_name', 'first_name', 'arabic_name', 'masked_email', 'sso_linked'},
+        )
+        self.assertIs(tenant1['user']['sso_linked'], False)
         self.assertNotIn('user15', str(tenant1['user']))
         self.assertEqual(
             sorted(item['course_id'] for item in tenant1['results']),
@@ -179,6 +184,22 @@ class TestLearnerThemeMyProgramsView(LearnerThemeViewMixin):
             'course_id', 'title', 'image_url', 'progress_percent', 'next_step', 'pass_grade_percent', 'resume_url',
             'completed', 'certificate_url',
         })
+
+    @patch('futurex_openedx_extensions.helpers.learner_theme.get_learner_certificates_data', return_value={})
+    def test_sso_linked(self, _):
+        """Verify sso_linked is true for an account with a third-party-auth link, also without any program"""
+        UserSocialAuth.objects.create(user_id=15, provider='tpa-saml', uid='nafath:15')
+        self.login_user(15)
+
+        self.assertIs(self.get().data['user']['sso_linked'], True)
+        self.assertIs(self.get(host='s2.sample.com').data['user']['sso_linked'], True)
+
+    @patch('futurex_openedx_extensions.helpers.learner_theme.get_learner_certificates_data', return_value={})
+    def test_menu_helper_has_no_sso_flag(self, _):
+        """Verify the header menu helper stays without the flag (it runs on every signed-in LMS page)"""
+        self.login_user(15)
+        self.get()
+        self.assertNotIn('sso_linked', get_learner_user_info(get_user_model().objects.get(id=15)))
 
     @override_settings(AUTHENTICATION_BACKENDS=ALLOW_INACTIVE_BACKENDS)
     @patch('futurex_openedx_extensions.helpers.learner_theme.get_learner_certificates_data', return_value={})

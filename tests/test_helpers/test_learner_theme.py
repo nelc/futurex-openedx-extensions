@@ -1,4 +1,5 @@
 """Tests for the learner theme helpers"""
+# pylint: disable=too-many-lines
 import copy
 import datetime
 import re
@@ -18,6 +19,7 @@ from django.utils import timezone
 from eox_tenant.models import TenantConfig
 from opaque_keys.edx.keys import CourseKey
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
+from social_django.models import UserSocialAuth
 
 from futurex_openedx_extensions.helpers import learner_theme as lt
 from futurex_openedx_extensions.helpers.exceptions import FXCodedException, FXExceptionCodes
@@ -259,6 +261,96 @@ def test_get_learner_theme_shell_short_name_fallback(
     assert shell['help_url'] == '/faq'
 
 
+@pytest.mark.parametrize('page, title_ar, expected', [
+    ('home', '', 'Home'),
+    ('courses', 'الدورات', 'Training programs'),
+    ('about-us', None, 'About the platform'),
+    ('contact-us', '', 'Contact us'),
+    ('faq', '', 'Frequently asked questions'),
+    ('terms', '', 'Terms and conditions'),
+    ('privacy', '', 'Privacy policy'),
+    ('external_link', 'دليل المتدرب', 'Trainee guide'),
+    ('external_link', '  الأسئلة   الشائعة ', 'Frequently asked questions'),
+    ('external_link', 'الشروط والأحكام', 'Terms and conditions'),
+    ('external_link', 'سياسة الخصوصيّة', 'Privacy policy'),
+    ('external_link', 'الرئيســية', 'Home'),
+    ('courses', 'تواصل معنا', 'Contact us'),
+    ('external_link', 'بوابة الجهة', ''),
+    ('custom-page-1', 'صفحة', ''),
+    ('blog', '', ''),
+    (None, None, ''),
+    (5, 5, ''),
+])
+def test_get_known_link_title_en(page, title_ar, expected):
+    """Verify the theme's own English title of a known page, by the Arabic title first, then by the page name"""
+    assert lt.get_known_link_title_en(page, title_ar) == expected
+
+
+@pytest.mark.django_db
+def test_get_learner_theme_shell_english_fallbacks(base_data):  # pylint: disable=unused-argument
+    """Verify the English UI gets English for known links and the site name when the tenant saved Arabic only"""
+    config = copy.deepcopy(FULL_THEME_CONFIG)
+    config['PLATFORM_NAME'] = 'المنصة'
+    config['PLATFORM_NAME_EN'] = 'Platform EN'
+    config['theme_v2']['entity_identity'] = {}
+    config['theme_v2']['header'] = {'sections': [
+        {'page': 'home', 'link_title': {'ar': 'الرئيسية'}},
+        {'page': 'courses', 'link_title': {'ar': 'البرامج التدريبية', 'en': 'Catalogue'}},
+        {'page': 'custom-page-1', 'link_title': {'ar': 'صفحة خاصة'}},
+    ]}
+    config['theme_v2']['footer'] = {'sections': [
+        {'page': 'external_link', 'custom_url': 'https://x.sa/guide', 'link_title': {'ar': 'دليل المتدرب'}},
+        {'page': 'external_link', 'custom_url': 'https://x.sa/other', 'link_title': {'ar': 'رابط آخر'}},
+    ]}
+    _set_lms_configs(1, **config)
+
+    shell = lt.get_learner_theme_shell(1)
+
+    assert shell['site_name'] == {'ar': 'منصة', 'en': 'Platform EN'}
+    assert shell['short_name'] == {'ar': 'منصة', 'en': 'Platform EN'}
+    assert [link['title'] for link in shell['nav']] == [
+        {'ar': 'الرئيسية', 'en': 'Home'},
+        {'ar': 'البرامج التدريبية', 'en': 'Catalogue'},
+        {'ar': 'صفحة خاصة', 'en': ''},
+    ]
+    assert [link['title'] for link in shell['footer']['links']] == [
+        {'ar': 'دليل المتدرب', 'en': 'Trainee guide'},
+        {'ar': 'رابط آخر', 'en': ''},
+    ]
+
+
+@pytest.mark.django_db
+def test_get_learner_theme_shell_site_name_ar_ignores_platform_name_en(base_data):  # pylint: disable=unused-argument
+    """Verify the Arabic site name never takes the English platform name"""
+    _set_lms_configs(2, PLATFORM_NAME='المنصة', PLATFORM_NAME_EN='Platform EN')
+
+    assert lt.get_learner_theme_shell(2)['site_name'] == {'ar': 'المنصة', 'en': 'Platform EN'}
+
+
+@pytest.mark.django_db
+def test_build_programs_invite_only(base_data):  # pylint: disable=unused-argument
+    """Verify an invitation-only course gets the invite_only status in its program dict"""
+    course = CourseOverview.objects.get(id='course-v1:ORG1+5+5')
+    course.invitation_only = True
+    with patch('futurex_openedx_extensions.helpers.learner_theme.get_course_units_count', return_value=0):
+        assert lt.build_programs(1, [course], None)[0]['status'] == 'invite_only'
+
+
+@pytest.mark.django_db
+def test_is_sso_linked(base_data):  # pylint: disable=unused-argument
+    """Verify the flag follows the account's own third-party-auth links, whatever the provider"""
+    user = get_user_model().objects.get(id=15)
+    other = get_user_model().objects.get(id=16)
+    UserSocialAuth.objects.filter(user_id__in=[15, 16]).delete()
+    assert lt.is_sso_linked(user) is False
+
+    UserSocialAuth.objects.create(user=other, provider='tpa-saml', uid='nafath:16')
+    assert lt.is_sso_linked(user) is False
+
+    UserSocialAuth.objects.create(user=user, provider='tpa-saml', uid='nafath:15')
+    assert lt.is_sso_linked(user) is True
+
+
 @pytest.mark.django_db
 def test_get_learner_theme_shell_defaults(base_data):  # pylint: disable=unused-argument
     """Verify the shell of a tenant with none of the theme keys"""
@@ -415,6 +507,17 @@ DAY = datetime.timedelta(days=1)
     ({'max_student_enrollments_allowed': 5}, 5, 'full'),
     ({'max_student_enrollments_allowed': 5}, 4, 'open'),
     ({'max_student_enrollments_allowed': 0}, 9, 'open'),
+    ({'invitation_only': True}, 0, 'invite_only'),
+    ({'invitation_only': False}, 0, 'open'),
+    ({'invitation_only': None}, 0, 'open'),
+    ({'invitation_only': True, 'enrollment_end': NOW - DAY}, 0, 'closed'),
+    ({'invitation_only': True, 'end': NOW - DAY}, 0, 'closed'),
+    ({'invitation_only': True, 'enrollment_start': NOW + DAY}, 0, 'invite_only'),
+    ({'invitation_only': True, 'max_student_enrollments_allowed': 5}, 5, 'full'),
+    ({'enrollment_start': NOW + DAY, 'max_student_enrollments_allowed': 5}, 5, 'full'),
+    ({'enrollment_start': NOW + DAY, 'max_student_enrollments_allowed': 5}, 4, 'upcoming'),
+    ({'invitation_only': True, 'enrollment_start': NOW + DAY, 'max_student_enrollments_allowed': 5}, 5, 'full'),
+    ({'invitation_only': True, 'max_student_enrollments_allowed': 5}, 4, 'invite_only'),
 ])
 def test_get_program_status(fields, active_enrollments, expected):
     """Verify the enrollment status of a course"""
