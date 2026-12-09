@@ -33,8 +33,8 @@ TENANT1_COURSES = {
 }
 
 PROGRAM_KEYS = {
-    'id', 'title', 'image_url', 'about_url', 'effort_hours', 'units', 'level', 'learning_mode', 'has_certificate',
-    'category_ids', 'status', 'start_date', 'enrolled', 'price', 'currency',
+    'id', 'title', 'title_en', 'image_url', 'about_url', 'effort_hours', 'units', 'level', 'learning_mode',
+    'is_mandatory', 'has_certificate', 'category_ids', 'status', 'start_date', 'enrolled', 'price', 'currency',
 }
 
 
@@ -578,7 +578,9 @@ def test_build_programs(_, base_data):  # pylint: disable=unused-argument
     )
     course5 = CourseKey.from_string('course-v1:ORG1+5+5')
     course2 = CourseKey.from_string('course-v1:ORG1+2+2')
-    CourseLearnerMeta.set_meta(course5, level='basic', learning_mode='blended', user=user)
+    CourseLearnerMeta.set_meta(
+        course5, level='basic', learning_mode='blended', user=user, title_en='Course five', is_mandatory=True,
+    )
     CourseCertificateIssuance.set_issuance_enabled(course2, False, user)
     CourseMode.objects.create(course_id=course5, mode_slug='no-id-professional', mode_display_name='P', min_price=250)
     CourseMode.objects.create(course_id=course2, mode_slug='honor', mode_display_name='H', min_price=100)
@@ -591,12 +593,14 @@ def test_build_programs(_, base_data):  # pylint: disable=unused-argument
     assert programs['course-v1:ORG1+5+5'] == {
         'id': 'course-v1:ORG1+5+5',
         'title': 'Course 5 of ORG1',
+        'title_en': 'Course five',
         'image_url': '/asset/img.png',
         'about_url': '/courses/course-v1:ORG1+5+5/about',
         'effort_hours': 10.5,
         'units': 4,
         'level': 'basic',
         'learning_mode': 'blended',
+        'is_mandatory': True,
         'has_certificate': True,
         'category_ids': ['category_1'],
         'status': 'full',
@@ -608,12 +612,14 @@ def test_build_programs(_, base_data):  # pylint: disable=unused-argument
     assert programs['course-v1:ORG1+2+2'] == {
         'id': 'course-v1:ORG1+2+2',
         'title': 'Course 2 of ORG1',
+        'title_en': None,
         'image_url': None,
         'about_url': '/courses/course-v1:ORG1+2+2/about',
         'effort_hours': None,
         'units': 4,
         'level': None,
         'learning_mode': None,
+        'is_mandatory': False,
         'has_certificate': False,
         'category_ids': [],
         'status': 'open',
@@ -752,9 +758,13 @@ def test_get_learner_theme_program(_, base_data):  # pylint: disable=unused-argu
     )
     CourseOverview.objects.filter(id='course-v1:ORG1+3+3').update(catalog_visibility='none')
 
-    with override_settings(LEARNING_MICROFRONTEND_URL='https://apps.sample.com/learning/'):
+    with override_settings(LEARNING_MICROFRONTEND_URL='https://apps.sample.com/learning/'), patch(
+        'futurex_openedx_extensions.helpers.learner_theme.get_course_goals', return_value=['Goal 1'],
+    ) as mock_goals:
         program = lt.get_learner_theme_program(_request(), 'course-v1:ORG1+4+4')
-    assert set(program) == PROGRAM_KEYS | {'learning_url'}
+    assert set(program) == PROGRAM_KEYS | {'learning_url', 'goals'}
+    assert program['goals'] == ['Goal 1']
+    mock_goals.assert_called_once_with(CourseKey.from_string('course-v1:ORG1+4+4'))
     assert program['learning_url'] == 'https://apps.sample.com/learning/course/course-v1:ORG1+4+4/home'
     assert lt.get_learner_theme_program(_request(), 'course-v1:ORG1+4+4')['learning_url'] == (
         'https://s1.sample.com/courses/course-v1:ORG1+4+4/courseware'
@@ -766,6 +776,32 @@ def test_get_learner_theme_program(_, base_data):  # pylint: disable=unused-argu
     assert lt.get_learner_theme_program(_request(), 'course-v1:ORG4+1+1') is None
     assert lt.get_learner_theme_program(_request(), 'not-a-key') is None
     assert lt.get_learner_theme_program(_request(domain='unknown.sample.com'), 'course-v1:ORG1+4+4') is None
+
+
+@pytest.mark.parametrize('learning_info, expected', [
+    ([' Goal 1 ', '', '  ', 'Goal 2', None, 7], ['Goal 1', 'Goal 2']),
+    ([], []),
+    (None, []),
+    ('not a list', []),
+])
+def test_get_course_goals(learning_info, expected):
+    """Verify the goals are the course's non-empty learning outcomes"""
+    store = Mock()
+    store.get_course.return_value = SimpleNamespace(learning_info=learning_info)
+    with patch('futurex_openedx_extensions.helpers.learner_theme.modulestore', return_value=store):
+        assert lt.get_course_goals(CourseKey.from_string('course-v1:ORG1+1+1')) == expected
+    store.get_course.assert_called_once_with(CourseKey.from_string('course-v1:ORG1+1+1'))
+
+
+def test_get_course_goals_no_course():
+    """Verify a course the modulestore does not have, or a modulestore error, gives no goals"""
+    store = Mock()
+    store.get_course.return_value = None
+    with patch('futurex_openedx_extensions.helpers.learner_theme.modulestore', return_value=store):
+        assert lt.get_course_goals(CourseKey.from_string('course-v1:ORG1+1+1')) == []
+    store.get_course.side_effect = Exception('modulestore down')
+    with patch('futurex_openedx_extensions.helpers.learner_theme.modulestore', return_value=store):
+        assert lt.get_course_goals(CourseKey.from_string('course-v1:ORG1+1+1')) == []
 
 
 @pytest.mark.parametrize('email, expected', [
@@ -1049,6 +1085,20 @@ def test_get_learner_theme_menu_blank_name():
         'stats': {'certificates': 0}, 'resume': None, 'results': [],
     }), patch('futurex_openedx_extensions.helpers.learner_theme.extract_full_name_from_user', return_value=''):
         assert lt.get_learner_theme_menu(_request(user=user))['first_name'] == ''
+
+
+def test_get_learner_theme_menu_arabic_name():
+    """Verify the menu carries arabic_name and full_name next to first_name (the header's Arabic-name rule)"""
+    user = Mock(is_authenticated=True, username='u', email='ali@example.com')
+    with patch('futurex_openedx_extensions.helpers.learner_theme.get_learner_programs', return_value={
+        'stats': {'certificates': 0}, 'resume': None, 'results': [],
+    }), patch(
+        'futurex_openedx_extensions.helpers.learner_theme.extract_full_name_from_user', return_value='Ali Saleh',
+    ), patch(
+        'futurex_openedx_extensions.helpers.learner_theme.extract_arabic_name_from_user', return_value='علي صالح',
+    ):
+        menu = lt.get_learner_theme_menu(_request(user=user))
+    assert (menu['arabic_name'], menu['full_name'], menu['first_name']) == ('علي صالح', 'Ali Saleh', 'Ali')
 
 
 @pytest.mark.django_db

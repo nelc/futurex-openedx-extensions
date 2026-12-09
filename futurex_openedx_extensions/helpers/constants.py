@@ -89,6 +89,7 @@ COURSE_ACCESS_ROLES_TENANT_ONLY = [
 ]
 
 COURSE_ACCESS_ROLES_STAFF_EDITOR = 'staff'
+COURSE_TEAM_ROLES = ['staff', 'instructor']  # Studio's course team: "Staff" and "Admin"
 COURSE_ACCESS_ROLES_LIBRARY_USER = 'library_user'
 
 COURSE_ACCESS_ROLES_TENANT_OR_COURSE = [

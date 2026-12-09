@@ -15,7 +15,9 @@ from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.db.models import BooleanField, Exists, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Lower
+from opaque_keys import InvalidKeyError
 from opaque_keys.edx.django.models import CourseKeyField
+from opaque_keys.edx.keys import CourseKey
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
 from rest_framework import status as http_status
 from rest_framework.exceptions import PermissionDenied
@@ -281,6 +283,32 @@ def get_user_course_access_roles(user_id: int) -> dict:
         'roles': result,
         'useless_entries_exist': useless_entry,
     }
+
+
+def is_course_team_member(user_id: int, course_id: Any) -> bool:
+    """
+    Return True when the user is on the course's team: a `staff` or `instructor` role (Studio's "Staff" and "Admin")
+    on the course itself, or org-wide on the course's org (which Studio and `get_user_course_access_roles` count for
+    every course of the org). Only valid role records count (see `get_user_course_access_roles`).
+
+    :param user_id: The user ID
+    :type user_id: int
+    :param course_id: The course ID (string or CourseKey)
+    :type course_id: Any
+    :return: True when the user is on the course's team; False for an invalid course ID
+    :rtype: bool
+    """
+    try:
+        course_key = CourseKey.from_string(str(course_id))
+    except InvalidKeyError:
+        return False
+    roles = get_user_course_access_roles(user_id)['roles']
+    course_id = str(course_key)
+    course_org = (course_key.org or '').lower()
+    return any(
+        course_id in roles[role]['course_limited_access'] or course_org in roles[role]['orgs_full_access']
+        for role in cs.COURSE_TEAM_ROLES if role in roles
+    )
 
 
 def get_accessible_tenant_ids(user: get_user_model, roles_filter: List[str] | None = None) -> List[int]:

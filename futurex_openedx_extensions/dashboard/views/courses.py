@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.db.models import BooleanField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.db.models.query import QuerySet
 from django.http import JsonResponse
 from opaque_keys.edx.keys import CourseKey
@@ -29,6 +31,7 @@ from futurex_openedx_extensions.helpers.exceptions import FXCodedException, FXEx
 from futurex_openedx_extensions.helpers.export_mixins import ExportCSVMixin
 from futurex_openedx_extensions.helpers.filters import DefaultOrderingFilter
 from futurex_openedx_extensions.helpers.library import get_accessible_libraries
+from futurex_openedx_extensions.helpers.models import CourseLearnerMeta
 from futurex_openedx_extensions.helpers.pagination import DefaultPagination
 from futurex_openedx_extensions.helpers.permissions import FXHasTenantAllCoursesAccess, FXHasTenantCourseAccess
 from futurex_openedx_extensions.helpers.querysets import get_course_search_queryset
@@ -61,12 +64,24 @@ class CoursesView(ExportCSVMixin, FXViewRoleInfoMixin, ListAPIView):
         search_text = self.request.query_params.get('search_text')
         include_staff = self.request.query_params.get('include_staff', '0') == '1'
         visible_courses_only = self.request.query_params.get('visible_courses_only', '0') == '1'
+        duration_missing = self.request.query_params.get('duration_missing', '0') == '1'
 
-        return get_courses_queryset(
+        queryset = get_courses_queryset(
             fx_permission_info=self.fx_permission_info,
             search_text=search_text,
             visible_filter=True if visible_courses_only else None,
             include_staff=include_staff,
+        )
+        if duration_missing:
+            queryset = queryset.filter(Q(effort__isnull=True) | Q(effort=''))
+
+        # The learner meta of each course as subqueries of the same query (no query per course)
+        meta = CourseLearnerMeta.objects.filter(course_key=OuterRef('id'))
+        return queryset.annotate(
+            title_en=Subquery(meta.values('title_en')[:1]),
+            is_mandatory=Coalesce(
+                Subquery(meta.values('is_mandatory')[:1]), Value(False), output_field=BooleanField(),
+            ),
         )
 
     @use_read_replica_if_available

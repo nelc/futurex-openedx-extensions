@@ -44,6 +44,7 @@ from futurex_openedx_extensions.helpers.roles import (
     get_tenant_user_roles,
     get_user_course_access_roles,
     get_usernames_with_access_roles,
+    is_course_team_member,
     is_view_exist,
     is_view_support_write,
     update_course_access_roles,
@@ -2838,3 +2839,21 @@ def test_update_course_access_roles_no_email_when_nothing_added(
     assert mock_add.call_count == 2
     assert not callbacks
     mock_delay.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('user_id, course_id, expected', [
+    (11, 'course-v1:ORG3+2+2', True),  # course-level instructor
+    (11, 'course-v1:ORG3+1+1', False),  # another course of the same org
+    (9, 'course-v1:ORG2+1+1', True),  # course-level staff
+    (9, 'course-v1:ORG2+2+2', False),
+    (4, 'course-v1:ORG1+5+5', True),  # org-wide instructor
+    (4, 'course-v1:ORG4+1+1', False),
+    (10, 'course-v1:ORG3+2+2', False),  # org-wide data_researcher is not on the course team
+    (15, 'course-v1:ORG1+1+1', False),  # a learner
+    (11, 'not-a-course-id', False),
+    (11, None, False),
+])
+def test_is_course_team_member(base_data, user_id, course_id, expected):  # pylint: disable=unused-argument
+    """Verify the course team: staff or instructor on the course, or org-wide on its org"""
+    assert is_course_team_member(user_id, course_id) is expected

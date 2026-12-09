@@ -14,6 +14,19 @@ Change Log
 Unreleased
 **********
 
+* Course learner meta: English title, mandatory flag, goals. ``CourseLearnerMeta`` gains ``title_en`` and
+  ``is_mandatory`` (migration ``0016``). ``courses/v1/meta/<course_id>/``: GET (and the PUT answer) adds
+  ``title_en``, ``is_mandatory`` and ``goals`` (the course's Studio "Learning outcomes", ``learning_info``); PUT
+  accepts ``title_en`` (stripped; empty or null clears it) and ``is_mandatory``, both optional: a field that is not
+  sent keeps its stored value, so a client sending only ``level`` and ``learning_mode`` works as before. The learner
+  theme program dicts add ``title_en`` and ``is_mandatory``; the single program of an About page also adds ``goals``.
+  ``courses/v1/courses/`` adds ``effort`` (raw, null when empty), ``title_en`` and ``is_mandatory`` (subqueries of
+  the list query, no query per course) and the filter ``duration_missing=1`` (courses without an effort). New config
+  keys ``pages_faq``, ``pages_privacy`` and ``pages_learner_guide``; run ``add_config_access`` after deploying.
+  ``courses/v1/meta/<course_id>/`` is also open to the course's own team: ``staff`` or ``instructor`` (Studio's
+  "Staff" and "Admin") on that course, or org-wide on its org; other courses still answer 403. The view's other
+  roles are unchanged, and no other view's permissions change.
+
 * Learner theme, QA round. The program ``status`` gains ``invite_only`` (an invitation-only course that is not closed
   or full; it takes precedence over upcoming and open); consumers treat an unknown status as ``open``.
   ``learner/v1/programs/`` ``user`` gains ``sso_linked`` (the account has a linked third-party-auth identity).

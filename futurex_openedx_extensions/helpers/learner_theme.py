@@ -27,6 +27,7 @@ from opaque_keys.edx.keys import CourseKey
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
 from openedx.core.djangoapps.content.learning_sequences.api import get_course_outline
 from social_django.models import UserSocialAuth
+from xmodule.modulestore.django import modulestore
 
 from futurex_openedx_extensions.helpers import constants as cs
 from futurex_openedx_extensions.helpers.caching import cache_dict, invalidate_learner_theme_catalog
@@ -450,6 +451,27 @@ def get_course_units_count(course_key: Any) -> int:
     return units
 
 
+def get_course_goals(course_key: Any) -> List[str]:
+    """
+    Return the goals of the course: the stock "Learning outcomes" of Studio's Schedule & details (`learning_info`),
+    without empty entries. A modulestore read, so it is for one course at a time (an About page, a course's meta),
+    never per row of a list.
+
+    :param course_key: The course key
+    :type course_key: Any
+    :return: The goals; empty when the course has none or cannot be read
+    :rtype: List[str]
+    """
+    try:
+        goals = getattr(modulestore().get_course(course_key), 'learning_info', None)
+    except Exception as exc:
+        logger.info('learner theme: no goals for course %s (%s)', course_key, exc)
+        goals = None
+    if not isinstance(goals, list):
+        return []
+    return [goal.strip() for goal in goals if isinstance(goal, str) and goal.strip()]
+
+
 def get_program_status(course: CourseOverview, active_enrollments: int, now_time: Any = None) -> str:
     """
     Return the enrollment status of the course, the first that applies of: closed (enrollment ended or course ended),
@@ -574,12 +596,14 @@ def build_tenant_programs(  # pylint: disable=too-many-locals
         result.append({
             'id': course_id,
             'title': course.display_name,
+            'title_en': course_meta.get('title_en'),
             'image_url': course.course_image_url or None,
             'about_url': f'/courses/{course_id}/about',
             'effort_hours': parse_effort_hours(course.effort),
             'units': get_course_units_count(course.id),
             'level': course_meta.get('level'),
             'learning_mode': course_meta.get('learning_mode'),
+            'is_mandatory': course_meta.get('is_mandatory', False),
             'has_certificate': bool(course.has_any_active_web_certificate) and course_id not in disabled_issuance,
             'category_ids': course_categories.get(course_id, []),
             'status': get_program_status(course, enrollment_counts.get(course_id, 0), now_time),
@@ -660,11 +684,11 @@ def get_tenant_catalog(tenant_id: int) -> Dict[str, Any]:
 
     The cache is cleared when the tenant's config changes (publish, a direct config value write such as the course
     categories, the config mirror; see `invalidate_tenant_readable_lms_configs` and
-    `invalidate_learner_theme_catalog`) and when a course's level / learning mode is written through
-    `courses/v1/meta`. Everything else is NOT a trigger and may take up to the timeout to appear: course edits made
-    in Studio (title, image, dates, visibility, effort, enrollment limit), course mode prices, certificate issuance
-    switches, and the time-based values themselves (`status`, and a course entering or leaving the list by its
-    dates). That delay is accepted.
+    `invalidate_learner_theme_catalog`) and when a course's learner meta (level, learning mode, English title,
+    mandatory flag) is written through `courses/v1/meta`. Everything else is NOT a trigger and may take up to the
+    timeout to appear: course edits made in Studio (title, image, dates, visibility, effort, enrollment limit), course
+    mode prices, certificate issuance switches, and the time-based values themselves (`status`, and a course entering
+    or leaving the list by its dates). That delay is accepted.
 
     :param tenant_id: The tenant ID
     :type tenant_id: int
@@ -748,7 +772,8 @@ def get_learner_theme_program(request: Any, course_key: Any) -> Dict[str, Any] |
     `about` or `both`, whatever its dates, so the About page of a closed course still renders), or None when the
     course is not in the tenant or is hidden (catalog_visibility `none`). Not cached: its rule differs from the
     catalogue's (which lists `both` only, and only by date), so it never reads the cached catalogue.
-    The dict also has `learning_url`: the course home in the learning MFE (see `get_course_home_url`), absolute.
+    The dict also has `learning_url`: the course home in the learning MFE (see `get_course_home_url`), absolute, and
+    `goals` (see `get_course_goals`).
 
     :param request: The request
     :type request: Any
@@ -772,6 +797,7 @@ def get_learner_theme_program(request: Any, course_key: Any) -> Dict[str, Any] |
         return None
     program = build_programs(tenant_id, [course], _authenticated_user(request))[0]
     program['learning_url'] = _absolute(get_course_home_url(program['id']), request)
+    program['goals'] = get_course_goals(course.id)
     return program
 
 

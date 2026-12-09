@@ -669,6 +669,9 @@ class CourseDetailsSerializer(ModelSerializerOptionalFields, CourseDetailsBaseSe
     certificates_count = serializers.IntegerField()
     completion_rate = serializers.FloatField()
     categories = SerializerOptionalMethodField(field_tags=['categories'])
+    effort = serializers.SerializerMethodField()
+    title_en = serializers.CharField(allow_null=True)  # CoursesView annotation; None when absent
+    is_mandatory = serializers.BooleanField(default=False)  # CoursesView annotation; False when absent
 
     class Meta:
         model = CourseOverview
@@ -679,6 +682,9 @@ class CourseDetailsSerializer(ModelSerializerOptionalFields, CourseDetailsBaseSe
             'certificates_count',
             'completion_rate',
             'categories',
+            'effort',
+            'title_en',
+            'is_mandatory',
         ]
 
     def __init__(self, instance: Any = None, data: Any = empty, **kwargs: Any) -> None:
@@ -700,6 +706,10 @@ class CourseDetailsSerializer(ModelSerializerOptionalFields, CourseDetailsBaseSe
     def get_rating(self, obj: CourseOverview) -> Any:  # pylint: disable=no-self-use
         """Return the course rating."""
         return round(obj.rating_total / obj.rating_count if obj.rating_count else 0, 1)
+
+    def get_effort(self, obj: CourseOverview) -> Any:  # pylint: disable=no-self-use
+        """Return the course effort as entered in Studio, or None when empty."""
+        return obj.effort or None
 
     def get_categories(self, obj: CourseOverview) -> Any:
         """Return the course categories."""
@@ -1657,11 +1667,13 @@ class CourseCertificatesSerializer(ReadOnlySerializer):
 
 
 class CourseLearnerMetaSerializer(ReadOnlySerializer):
-    """Serializer for setting the level and learning mode of a course."""
+    """Serializer for setting the level, learning mode, English title and mandatory flag of a course."""
     level = serializers.ChoiceField(choices=CourseLearnerMeta.LEVEL_CHOICES, allow_null=True, required=True)
     learning_mode = serializers.ChoiceField(
         choices=CourseLearnerMeta.LEARNING_MODE_CHOICES, allow_null=True, required=True,
     )
+    title_en = serializers.CharField(max_length=255, allow_null=True, allow_blank=True, required=False)
+    is_mandatory = serializers.BooleanField(required=False)
 
 
 class LearnerUnenrollSerializer(FxPermissionInfoSerializerMixin, serializers.Serializer):

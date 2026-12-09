@@ -46,6 +46,22 @@ class TestAddConfigAccessCommand:  # pylint: disable=no-self-use
             'learner_theme_allowed',
         ]
 
+    def test_command_creates_page_entries(self):
+        """Test that the command seeds the FAQ, privacy and learner guide pages next to the terms page."""
+        ConfigAccessControl.objects.all().delete()
+
+        call_command('add_config_access')
+
+        for key_name, path in (
+            ('pages_faq', 'theme_v2.pages.faq'),
+            ('pages_privacy', 'theme_v2.pages.privacy'),
+            ('pages_learner_guide', 'theme_v2.pages.learner_guide'),
+            ('pages_terms', 'theme_v2.pages.terms'),
+        ):
+            entry = ConfigAccessControl.objects.get(key_name=key_name)
+            assert (entry.key_type, entry.path, entry.writable, entry.staff_only) == ('dict', path, True, False)
+        assert not ConfigAccessControl.objects.filter(key_name='pages_tos').exists()
+
     def test_command_updates_existing_entries(self):
         """Test that the command updates existing entries."""
         ConfigAccessControl.objects.create(

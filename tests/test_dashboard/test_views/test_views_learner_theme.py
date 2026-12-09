@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import ddt
 import pytest
+from common.djangoapps.student.models import CourseAccessRole
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
@@ -131,25 +132,26 @@ class TestLearnerThemeCatalogView(LearnerThemeViewMixin):
 
     @pytest.mark.usefixtures('cache_testing')
     def test_meta_write_clears_the_cached_catalogue(self, _):
-        """Verify a level / learning mode written through courses/v1/meta shows in the catalogue at once"""
-        def _level():
-            return {item['id']: item['level'] for item in self.get().data['results']}['course-v1:ORG1+3+3']
+        """Verify the learner meta written through courses/v1/meta shows in the catalogue at once"""
+        def _meta():
+            item = {item['id']: item for item in self.get().data['results']}['course-v1:ORG1+3+3']
+            return item['level'], item['title_en'], item['is_mandatory']
 
-        self.assertIsNone(_level())
+        self.assertEqual(_meta(), (None, None, False))
         CourseOverview.objects.filter(id='course-v1:ORG1+3+3').update(display_name='Edited in Studio')
         self.assertNotIn('Edited in Studio', [item['title'] for item in self.get().data['results']])
 
         self.login_user(3)
         response = self.client.put(
             reverse('fx_dashboard:courses-course-meta', args=['course-v1:ORG1+3+3']),
-            data={'level': 'advanced', 'learning_mode': 'self_paced'},
+            data={'level': 'advanced', 'learning_mode': 'self_paced', 'title_en': 'Three', 'is_mandatory': True},
             format='json',
             HTTP_HOST='s1.sample.com',
         )
         self.assertEqual(response.status_code, http_status.HTTP_200_OK)
         self.client.logout()
 
-        self.assertEqual(_level(), 'advanced')
+        self.assertEqual(_meta(), ('advanced', 'Three', True))
         self.assertIn('Edited in Studio', [item['title'] for item in self.get().data['results']])
 
 
@@ -291,27 +293,133 @@ class TestCourseLearnerMetaView(BaseTestViewMixin):
         """Verify sign-in is required"""
         self.assertEqual(self.client.get(self.url).status_code, http_status.HTTP_403_FORBIDDEN)
 
+    @staticmethod
+    def _meta(level=None, learning_mode=None, title_en=None, is_mandatory=False, goals=None):
+        """The expected GET/PUT answer"""
+        return {
+            'level': level, 'learning_mode': learning_mode, 'title_en': title_en, 'is_mandatory': is_mandatory,
+            'goals': goals or [],
+        }
+
     def test_get_and_put(self):
         """Verify a tenant staff user reads and sets the course meta"""
         self.login_user(3)
-        self.assertEqual(self.client.get(self.url).data, {'level': None, 'learning_mode': None})
+        self.assertEqual(self.client.get(self.url).data, self._meta())
 
         response = self.client.put(self.url, data={'level': 'advanced', 'learning_mode': 'self_paced'}, format='json')
 
         self.assertEqual(response.status_code, http_status.HTTP_200_OK)
-        self.assertEqual(response.data, {'level': 'advanced', 'learning_mode': 'self_paced'})
+        self.assertEqual(response.data, self._meta('advanced', 'self_paced'))
         record = CourseLearnerMeta.objects.get(course_key=CourseKey.from_string('course-v1:ORG1+3+3'))
         self.assertEqual(record.updated_by_id, 3)
-        self.assertEqual(self.client.get(self.url).data, {'level': 'advanced', 'learning_mode': 'self_paced'})
+        self.assertEqual(self.client.get(self.url).data, self._meta('advanced', 'self_paced'))
 
         response = self.client.put(self.url, data={'level': None, 'learning_mode': None}, format='json')
-        self.assertEqual(response.data, {'level': None, 'learning_mode': None})
+        self.assertEqual(response.data, self._meta())
+
+    def test_get_goals(self):
+        """Verify the answer carries the course's goals (learning outcomes)"""
+        self.login_user(3)
+        with patch(
+            'futurex_openedx_extensions.dashboard.views.learner_theme.get_course_goals', return_value=['Goal 1'],
+        ) as mock_goals:
+            response = self.client.get(self.url)
+        self.assertEqual(response.data, self._meta(goals=['Goal 1']))
+        mock_goals.assert_called_once_with(CourseKey.from_string('course-v1:ORG1+3+3'))
+
+    def test_put_title_en_and_is_mandatory(self):
+        """Verify the optional fields are set when sent, kept when omitted, and an empty English title is null"""
+        self.login_user(3)
+        response = self.client.put(self.url, data={
+            'level': 'basic', 'learning_mode': None, 'title_en': '  Data basics  ', 'is_mandatory': True,
+        }, format='json')
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.assertEqual(response.data, self._meta('basic', title_en='Data basics', is_mandatory=True))
+
+        response = self.client.put(self.url, data={'level': 'advanced', 'learning_mode': 'blended'}, format='json')
+        self.assertEqual(response.data, self._meta('advanced', 'blended', title_en='Data basics', is_mandatory=True))
+
+        response = self.client.put(self.url, data={'level': 'advanced', 'learning_mode': 'blended'})
+        self.assertEqual(response.data['is_mandatory'], True, 'a form-encoded request without the flag keeps it')
+
+        response = self.client.put(self.url, data={
+            'level': 'advanced', 'learning_mode': 'blended', 'title_en': '', 'is_mandatory': False,
+        }, format='json')
+        self.assertEqual(response.data, self._meta('advanced', 'blended'))
+
+        self.client.put(self.url, data={
+            'level': 'advanced', 'learning_mode': 'blended', 'title_en': 'Data basics',
+        }, format='json')
+        response = self.client.put(self.url, data={
+            'level': 'advanced', 'learning_mode': 'blended', 'title_en': None,
+        }, format='json')
+        self.assertIsNone(response.data['title_en'])
+
+    def _put(self, payload=None):
+        """PUT a valid meta"""
+        return self.client.put(self.url, data=payload or {'level': 'basic', 'learning_mode': None}, format='json')
+
+    def test_course_level_staff(self):
+        """Verify a course-level staff member (Studio "Staff") reads and sets the meta of that course only"""
+        CourseAccessRole.objects.create(user_id=15, role='staff', org='ORG1', course_id='course-v1:ORG1+3+3')
+        self.login_user(15)
+
+        self.assertEqual(self.client.get(self.url).status_code, http_status.HTTP_200_OK)
+        response = self._put({'level': 'basic', 'learning_mode': None, 'title_en': 'Three', 'is_mandatory': True})
+        self.assertEqual(response.status_code, http_status.HTTP_200_OK)
+        self.assertEqual(response.data, self._meta('basic', title_en='Three', is_mandatory=True))
+
+        self.url_args = ['course-v1:ORG1+4+4']
+        self.assertEqual(self.client.get(self.url).status_code, http_status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self._put().status_code, http_status.HTTP_403_FORBIDDEN)
+        self.assertFalse(
+            CourseLearnerMeta.objects.filter(course_key=CourseKey.from_string('course-v1:ORG1+4+4')).exists()
+        )
+
+    def test_course_level_instructor(self):
+        """Verify a course-level instructor (Studio "Admin") reads and sets the meta of that course only"""
+        self.login_user(11)  # instructor of course-v1:ORG3+2+2 only
+        self.url_args = ['course-v1:ORG3+2+2']
+        self.assertEqual(self.client.get(self.url).status_code, http_status.HTTP_200_OK)
+        self.assertEqual(self._put().status_code, http_status.HTTP_200_OK)
+
+        self.url_args = ['course-v1:ORG3+1+1']
+        self.assertEqual(self.client.get(self.url).status_code, http_status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self._put().status_code, http_status.HTTP_403_FORBIDDEN)
+
+    def test_org_wide_instructor(self):
+        """Verify an org-wide instructor is on the team of every course of the org (as in Studio)"""
+        self.login_user(4)  # org-wide instructor of ORG1, ORG2 and ORG3, no org-wide staff role
+        self.url_args = ['course-v1:ORG1+5+5']
+        self.assertEqual(self._put().status_code, http_status.HTTP_200_OK)
+
+        self.url_args = ['course-v1:ORG4+1+1']
+        self.assertEqual(self._put().status_code, http_status.HTTP_403_FORBIDDEN)
+
+    def test_tenant_staff_on_another_tenants_course_team(self):
+        """Verify a user with tenant-wide access elsewhere reaches a course of another tenant only through its team"""
+        self.login_user(9)  # org-wide staff of Org3; course-level staff of course-v1:ORG2+1+1, nothing on ORG2+2+2
+        self.url_args = ['course-v1:ORG2+1+1']
+        self.assertEqual(self._put().status_code, http_status.HTTP_200_OK)
+
+        self.url_args = ['course-v1:ORG2+2+2']
+        self.assertEqual(self._put().status_code, http_status.HTTP_404_NOT_FOUND)
+
+    def test_course_team_inactive_user(self):
+        """Verify an inactive course-team member is refused"""
+        self.login_user(11)
+        get_user_model().objects.filter(id=11).update(is_active=False)
+        self.url_args = ['course-v1:ORG3+2+2']
+        self.assertEqual(self.client.get(self.url).status_code, http_status.HTTP_403_FORBIDDEN)
 
     @ddt.data(
         {'level': 'expert', 'learning_mode': None},
         {'level': 'basic', 'learning_mode': 'online'},
         {'level': 'basic'},
         {},
+        {'level': 'basic', 'learning_mode': None, 'title_en': 'x' * 256},
+        {'level': 'basic', 'learning_mode': None, 'is_mandatory': None},
+        {'level': 'basic', 'learning_mode': None, 'is_mandatory': 'maybe'},
     )
     def test_put_invalid(self, payload):
         """Verify invalid values are rejected"""
@@ -338,7 +446,7 @@ class TestCourseLearnerMetaView(BaseTestViewMixin):
         self.assertIn('Course not found or access denied', response.data['reason'])
         self.assertEqual(
             CourseLearnerMeta.get_meta(CourseKey.from_string('course-v1:ORG4+1+1')),
-            {'level': 'basic', 'learning_mode': 'blended'},
+            {'level': 'basic', 'learning_mode': 'blended', 'title_en': None, 'is_mandatory': False},
         )
 
     def test_system_staff_any_tenant(self):

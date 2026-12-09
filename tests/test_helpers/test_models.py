@@ -1667,15 +1667,36 @@ def test_course_learner_meta(base_data):  # pylint: disable=unused-argument
     course_key = CourseKey.from_string('course-v1:ORG1+1+1')
     other_key = CourseKey.from_string('course-v1:ORG1+2+2')
     user = get_user_model().objects.get(id=1)
-    assert CourseLearnerMeta.get_meta(course_key) == {'level': None, 'learning_mode': None}
+    assert CourseLearnerMeta.get_meta(course_key) == {
+        'level': None, 'learning_mode': None, 'title_en': None, 'is_mandatory': False,
+    }
 
     record = CourseLearnerMeta.set_meta(course_key, level='basic', learning_mode='blended', user=user)
-    assert str(record) == 'course-v1:ORG1+1+1: level=basic, learning_mode=blended'
+    assert str(record) == (
+        'course-v1:ORG1+1+1: level=basic, learning_mode=blended, title_en=None, is_mandatory=False'
+    )
     assert record.updated_by == user
-    CourseLearnerMeta.set_meta(course_key, level='advanced', learning_mode=None, user=user)
+    CourseLearnerMeta.set_meta(
+        course_key, level='advanced', learning_mode=None, user=user, title_en='  Data basics ', is_mandatory=True,
+    )
+    assert CourseLearnerMeta.get_meta(course_key) == {
+        'level': 'advanced', 'learning_mode': None, 'title_en': 'Data basics', 'is_mandatory': True,
+    }
+
+    record = CourseLearnerMeta.set_meta(course_key, level='advanced', learning_mode=None, user=user)
+    assert (record.title_en, record.is_mandatory) == ('Data basics', True)
+    assert record.history.first().title_en == 'Data basics'
+
+    CourseLearnerMeta.set_meta(course_key, level='advanced', learning_mode=None, user=user, title_en='   ')
+    assert CourseLearnerMeta.get_meta(course_key)['title_en'] is None
+    CourseLearnerMeta.set_meta(
+        course_key, level='advanced', learning_mode=None, user=user, title_en=None, is_mandatory=False,
+    )
 
     assert CourseLearnerMeta.objects.count() == 1
-    assert CourseLearnerMeta.get_meta(course_key) == {'level': 'advanced', 'learning_mode': None}
+    assert CourseLearnerMeta.get_meta(course_key) == {
+        'level': 'advanced', 'learning_mode': None, 'title_en': None, 'is_mandatory': False,
+    }
     assert CourseLearnerMeta.get_meta_for_courses([course_key, other_key]) == {
-        'course-v1:ORG1+1+1': {'level': 'advanced', 'learning_mode': None},
+        'course-v1:ORG1+1+1': {'level': 'advanced', 'learning_mode': None, 'title_en': None, 'is_mandatory': False},
     }
