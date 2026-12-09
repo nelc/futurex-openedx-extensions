@@ -1096,8 +1096,8 @@ class CourseCertificateIssuance(models.Model):
 
 class CourseLearnerMeta(models.Model):
     """
-    Per-course learner-facing metadata that Open edX does not model: the course level and the learning mode.
-    A course without a record has no level and no learning mode.
+    Per-course learner-facing metadata that Open edX does not model: the course level, the learning mode, the English
+    title and the mandatory flag. A course without a record has none of them (and is not mandatory).
     """
     LEVEL_CHOICES = [
         ('basic', 'Basic'),
@@ -1109,10 +1109,13 @@ class CourseLearnerMeta(models.Model):
         ('instructor_led', 'Instructor led'),
         ('blended', 'Blended'),
     ]
+    UNCHANGED: Any = object()  # set_meta: an optional field that keeps its stored value
 
     course_key = CourseKeyField(max_length=255, unique=True)  # type: ignore
     level = models.CharField(max_length=32, choices=LEVEL_CHOICES, null=True, blank=True)
     learning_mode = models.CharField(max_length=32, choices=LEARNING_MODE_CHOICES, null=True, blank=True)
+    title_en = models.CharField(max_length=255, null=True, blank=True)
+    is_mandatory = models.BooleanField(default=False)
     updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1124,30 +1127,48 @@ class CourseLearnerMeta(models.Model):
         verbose_name_plural = 'Course Learner Meta'
 
     def __str__(self) -> str:
-        return f'{self.course_key}: level={self.level}, learning_mode={self.learning_mode}'
-
-    @classmethod
-    def get_meta(cls, course_key: Any) -> Dict[str, str | None]:
-        """Return the level and learning mode of the course (None for each when the course has no record)."""
-        record = cls.objects.filter(course_key=course_key).values('level', 'learning_mode').first()
-        return {
-            'level': record['level'] if record else None,
-            'learning_mode': record['learning_mode'] if record else None,
-        }
-
-    @classmethod
-    def get_meta_for_courses(cls, course_keys: List[Any]) -> Dict[str, Dict[str, str | None]]:
-        """Return {course_id string: {level, learning_mode}} for the courses that have a record."""
-        return {
-            str(row['course_key']): {'level': row['level'], 'learning_mode': row['learning_mode']}
-            for row in cls.objects.filter(course_key__in=course_keys).values('course_key', 'level', 'learning_mode')
-        }
-
-    @classmethod
-    def set_meta(cls, course_key: Any, level: str | None, learning_mode: str | None, user: Any) -> CourseLearnerMeta:
-        """Create or update the course record."""
-        record, _ = cls.objects.update_or_create(
-            course_key=course_key,
-            defaults={'level': level, 'learning_mode': learning_mode, 'updated_by': user},
+        return (
+            f'{self.course_key}: level={self.level}, learning_mode={self.learning_mode}, title_en={self.title_en}, '
+            f'is_mandatory={self.is_mandatory}'
         )
+
+    @classmethod
+    def get_meta(cls, course_key: Any) -> Dict[str, Any]:
+        """
+        Return the level, learning mode, English title and mandatory flag of the course (None for each value and
+        False for the flag when the course has no record).
+        """
+        return cls.get_meta_for_courses([course_key]).get(str(course_key), {
+            'level': None, 'learning_mode': None, 'title_en': None, 'is_mandatory': False,
+        })
+
+    @classmethod
+    def get_meta_for_courses(cls, course_keys: List[Any]) -> Dict[str, Dict[str, Any]]:
+        """Return {course_id string: {level, learning_mode, title_en, is_mandatory}} for the courses with a record."""
+        fields = ('level', 'learning_mode', 'title_en', 'is_mandatory')
+        return {
+            str(row['course_key']): {field: row[field] for field in fields}
+            for row in cls.objects.filter(course_key__in=course_keys).values('course_key', *fields)
+        }
+
+    @classmethod
+    def set_meta(  # pylint: disable=too-many-arguments
+        cls,
+        course_key: Any,
+        level: str | None,
+        learning_mode: str | None,
+        user: Any,
+        title_en: Any = UNCHANGED,
+        is_mandatory: Any = UNCHANGED,
+    ) -> CourseLearnerMeta:
+        """
+        Create or update the course record. `title_en` and `is_mandatory` keep their stored value when not given;
+        `title_en` is stripped and an empty one is saved as None.
+        """
+        defaults = {'level': level, 'learning_mode': learning_mode, 'updated_by': user}
+        if title_en is not cls.UNCHANGED:
+            defaults['title_en'] = (title_en or '').strip() or None
+        if is_mandatory is not cls.UNCHANGED:
+            defaults['is_mandatory'] = bool(is_mandatory)
+        record, _ = cls.objects.update_or_create(course_key=course_key, defaults=defaults)
         return record

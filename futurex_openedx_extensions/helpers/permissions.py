@@ -13,6 +13,7 @@ from futurex_openedx_extensions.helpers.roles import (
     check_tenant_access,
     get_accessible_tenant_ids,
     get_user_course_access_roles,
+    is_course_team_member,
 )
 from futurex_openedx_extensions.helpers.tenants import get_course_org_filter_list, get_org_to_tenant_map
 from futurex_openedx_extensions.helpers.users import is_system_staff_user
@@ -205,6 +206,21 @@ class FXHasTenantAllCoursesAccess(FXBaseAuthenticatedPermission):
         if not request.fx_permission_info['view_allowed_full_access_orgs']:
             raise PermissionDenied(detail=json.dumps({'reason': 'User does not have full access to any organization'}))
 
+        return True
+
+
+class FXHasTenantAllCoursesAccessOrCourseTeam(FXHasTenantAllCoursesAccess):
+    """
+    Permission class: tenant-wide access as `FXHasTenantAllCoursesAccess`, or a member of the team of the ONE course
+    in the URL (`course_id` URL argument; see `is_course_team_member`). Signed-in, active users only.
+    """
+    def has_permission(self, request: Any, view: Any) -> bool:
+        """Check the tenant-wide access first, then the course team of the URL's course."""
+        try:
+            return super().has_permission(request, view)
+        except PermissionDenied:
+            if not is_course_team_member(request.user.id, view.kwargs.get('course_id')):
+                raise
         return True
 
 

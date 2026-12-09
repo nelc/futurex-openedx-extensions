@@ -894,6 +894,15 @@ def test_course_details_serializer(base_data):  # pylint: disable=unused-argumen
     assert data['active_count'] == course.active_count
     assert data['certificates_count'] == course.certificates_count
     assert data['completion_rate'] == course.completion_rate
+    assert data['effort'] is None
+    assert data['title_en'] is None
+    assert data['is_mandatory'] is False
+
+    course.effort = '3 hours'
+    course.title_en = 'English title'
+    course.is_mandatory = True
+    data = serializers.CourseDetailsSerializer(course).data
+    assert (data['effort'], data['title_en'], data['is_mandatory']) == ('3 hours', 'English title', True)
 
 
 @pytest.mark.django_db

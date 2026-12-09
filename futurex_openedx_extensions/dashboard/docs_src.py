@@ -216,6 +216,10 @@ common_path_parameters = {
 }
 
 repeated_descriptions = {
+    'course_learner_meta_access': 'Who may call it: system staff, the roles allowed on the `course_learner_meta` view '
+    'with access to the whole org of the course (by default org-wide `staff` and `org_course_creator_group`), and the '
+    'course\'s own team: `staff` or `instructor` (Studio\'s "Staff" and "Admin") on this course, or org-wide on its '
+    'org. A course-team member of one course gets 403 on another course.',
     'roles_overview': '\nCategories of roles:\n'
     '-----------------------------------------------------\n'
     '| Role ID | Available in GET | Can be edited | Role level |\n'
@@ -526,6 +530,12 @@ docs_src = {
                 str,
                 'a search text to filter the results by. The search text will be matched against the course\'s ID and'
                 ' display name.',
+            ),
+            query_parameter(
+                'duration_missing',
+                int,
+                'Set to `1` to list only the courses without an effort (duration) value, `0` or not set for all'
+                ' courses.',
             ),
             openapi.Parameter(
                 'sort',
@@ -3520,8 +3530,12 @@ docs_src = {
         ),
     },
     'CourseLearnerMetaView.get': {
-        'summary': 'Get the level and learning mode of a course',
-        'description': 'Returns `{level, learning_mode}` of the course; null values when not set.',
+        'summary': 'Get the learner meta of a course',
+        'description':
+            'Returns `{level, learning_mode, title_en, is_mandatory, goals}` of the course: null values (and '
+            '`is_mandatory` false) when not set. `goals` is the course\'s "Learning outcomes" list from Studio '
+            'Schedule & details (`learning_info`), empty when there is none.\n\n'
+            f'{repeated_descriptions["course_learner_meta_access"]}',
         'parameters': [
             path_parameter('course_id', str, 'The course ID.'),
         ],
@@ -3531,10 +3545,13 @@ docs_src = {
         ),
     },
     'CourseLearnerMetaView.put': {
-        'summary': 'Set the level and learning mode of a course',
+        'summary': 'Set the learner meta of a course',
         'description':
             'Sets `level` (basic, intermediate, advanced) and `learning_mode` (self_paced, instructor_led, blended) '
-            'of the course. Both fields are required; null clears a value.',
+            'of the course. Both fields are required; null clears a value. `title_en` (the English course name, at '
+            'most 255 characters; stripped, and null or an empty string clears it) and `is_mandatory` are optional: '
+            'a field that is not sent keeps its stored value. Answers like GET.\n\n'
+            f'{repeated_descriptions["course_learner_meta_access"]}',
         'parameters': [
             path_parameter('course_id', str, 'The course ID.'),
         ],
@@ -3547,12 +3564,14 @@ docs_src = {
                 'learning_mode': openapi.Schema(
                     type=openapi.TYPE_STRING, enum=['self_paced', 'instructor_led', 'blended'], x_nullable=True,
                 ),
+                'title_en': openapi.Schema(type=openapi.TYPE_STRING, max_length=255, x_nullable=True),
+                'is_mandatory': openapi.Schema(type=openapi.TYPE_BOOLEAN),
             },
             required=['level', 'learning_mode'],
         ),
         'responses': responses(
             overrides={
-                400: 'Invalid level or learning mode.',
+                400: 'Invalid level, learning mode, English title or mandatory flag.',
                 404: 'Course not found or access denied.',
             },
         ),

@@ -148,9 +148,24 @@ class Command(BaseCommand):
             'path': 'theme_v2.pages.custom_page_8',
             'writable': True
         },
+        'pages_faq': {
+            'key_type': 'dict',
+            'path': 'theme_v2.pages.faq',
+            'writable': True
+        },
         'pages_home': {
             'key_type': 'dict',
             'path': 'theme_v2.pages.home',
+            'writable': True
+        },
+        'pages_learner_guide': {
+            'key_type': 'dict',
+            'path': 'theme_v2.pages.learner_guide',
+            'writable': True
+        },
+        'pages_privacy': {
+            'key_type': 'dict',
+            'path': 'theme_v2.pages.privacy',
             'writable': True
         },
         'pages_terms': {

@@ -7,15 +7,19 @@ import ddt
 import pytest
 from common.djangoapps.student.models import CourseAccessRole
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 from django.utils.functional import SimpleLazyObject
 from eox_nelp.course_experience.models import FeedbackCourse
+from opaque_keys.edx.keys import CourseKey
 from opaque_keys.edx.locator import CourseLocator, LibraryLocator
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
 from rest_framework import status as http_status
 from waffle.testutils import override_flag
 
 from futurex_openedx_extensions.helpers.filters import DefaultOrderingFilter
+from futurex_openedx_extensions.helpers.models import CourseLearnerMeta
 from tests.fixture_helpers import get_all_orgs
 from tests.test_dashboard.test_mixins import BaseTestViewMixin
 
@@ -73,6 +77,45 @@ class TestCoursesView(BaseTestViewMixin):
         self.assertEqual(response.status_code, http_status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 18)
         self.assertEqual(len(response.data['results']), 18)
+
+    def test_list_learner_meta_and_effort(self):
+        """Verify each course carries its effort, English title and mandatory flag, with no query per course"""
+        CourseLearnerMeta.set_meta(
+            CourseKey.from_string('course-v1:ORG1+3+3'), level=None, learning_mode=None, user=None,
+            title_en='Three', is_mandatory=True,
+        )
+        CourseOverview.objects.filter(id='course-v1:ORG1+3+3').update(effort='10:30')
+        CourseOverview.objects.filter(id='course-v1:ORG1+4+4').update(effort='')
+        self.login_user(self.staff_user)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(self.url + '?tenant_ids=1')
+
+        courses = {item['id']: item for item in response.data['results']}
+        self.assertEqual(
+            {key: courses['course-v1:ORG1+3+3'][key] for key in ('effort', 'title_en', 'is_mandatory')},
+            {'effort': '10:30', 'title_en': 'Three', 'is_mandatory': True},
+        )
+        self.assertEqual(
+            {key: courses['course-v1:ORG1+4+4'][key] for key in ('effort', 'title_en', 'is_mandatory')},
+            {'effort': None, 'title_en': None, 'is_mandatory': False},
+        )
+        meta_queries = [query['sql'] for query in queries.captured_queries if 'courselearnermeta' in query['sql']]
+        self.assertEqual(len(meta_queries), 1, 'the meta must be read in the list query itself')
+        self.assertIn('course_overviews', meta_queries[0])
+
+    def test_list_duration_missing(self):
+        """Verify duration_missing=1 lists only the courses without an effort value"""
+        CourseOverview.objects.filter(id='course-v1:ORG1+3+3').update(effort='10:30')
+        CourseOverview.objects.filter(id='course-v1:ORG1+4+4').update(effort='')
+        self.login_user(self.staff_user)
+
+        all_ids = {item['id'] for item in self.client.get(self.url + '?tenant_ids=1').data['results']}
+        missing = self.client.get(self.url + '?tenant_ids=1&duration_missing=1').data['results']
+
+        self.assertIn('course-v1:ORG1+4+4', {item['id'] for item in missing})
+        self.assertEqual({item['id'] for item in missing}, all_ids - {'course-v1:ORG1+3+3'})
+        self.assertTrue(all(item['effort'] is None for item in missing))
 
     def test_list_sorting(self):
         """Verify that the view sorting filter is set correctly"""

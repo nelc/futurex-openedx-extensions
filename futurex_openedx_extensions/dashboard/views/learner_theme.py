@@ -6,6 +6,7 @@ from typing import Any
 from edx_rest_framework_extensions.auth.jwt.authentication import JwtAuthentication
 from edx_rest_framework_extensions.auth.session.authentication import SessionAuthenticationAllowInactiveUser
 from opaque_keys.edx.keys import CourseKey
+from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
 from openedx.core.lib.api.authentication import BearerAuthentication
 from rest_framework import status as http_status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -18,6 +19,7 @@ from futurex_openedx_extensions.helpers.constants import FX_VIEW_DEFAULT_AUTH_CL
 from futurex_openedx_extensions.helpers.converters import error_details_to_dictionary
 from futurex_openedx_extensions.helpers.learner_theme import (
     get_catalog,
+    get_course_goals,
     get_learner_certificates,
     get_learner_programs,
     get_learner_theme_shell,
@@ -26,9 +28,9 @@ from futurex_openedx_extensions.helpers.learner_theme import (
     is_sso_linked,
 )
 from futurex_openedx_extensions.helpers.models import CourseLearnerMeta
-from futurex_openedx_extensions.helpers.permissions import FXHasTenantAllCoursesAccess
+from futurex_openedx_extensions.helpers.permissions import FXHasTenantAllCoursesAccessOrCourseTeam
 from futurex_openedx_extensions.helpers.querysets import get_course_search_queryset
-from futurex_openedx_extensions.helpers.roles import FXViewRoleInfoMixin
+from futurex_openedx_extensions.helpers.roles import FXViewRoleInfoMixin, is_course_team_member
 
 default_auth_classes = FX_VIEW_DEFAULT_AUTH_CLASSES.copy()
 # A learner's own pages: like the stock learner home API, a signed-in user whose account is not activated yet is
@@ -104,17 +106,27 @@ class LearnerThemeMyCertificatesView(APIView):
 @docs('CourseLearnerMetaView.get')
 @docs('CourseLearnerMetaView.put')
 class CourseLearnerMetaView(FXViewRoleInfoMixin, APIView):
-    """View to read and set the level and learning mode of a course"""
+    """
+    View to read and set the level, learning mode, English title and mandatory flag of a course. Open to the
+    view's tenant-wide roles and to the course's own team (see `FXHasTenantAllCoursesAccessOrCourseTeam`).
+    """
     authentication_classes = default_auth_classes
-    permission_classes = [FXHasTenantAllCoursesAccess]
+    permission_classes = [FXHasTenantAllCoursesAccessOrCourseTeam]
     fx_view_name = 'course_learner_meta'
     fx_default_read_only_roles = ['staff', 'org_course_creator_group']
     fx_default_read_write_roles = ['staff', 'org_course_creator_group']
     fx_allowed_write_methods = ['PUT']
     fx_view_description = 'api/fx/courses/v1/meta/<course_id>/: Level and learning mode of a course'
+    optional_fields = ('title_en', 'is_mandatory')
 
     def _accessible_course_key(self, course_id: str) -> CourseKey | None:
-        """Return the course key when the course exists in the caller's tenants, else None."""
+        """
+        Return the course key when the course exists and the caller is on its team, or it is in the caller's tenants;
+        else None.
+        """
+        if is_course_team_member(self.request.user.id, course_id):
+            return CourseOverview.objects.filter(id=course_id).values_list('id', flat=True).first()
+
         course = get_course_search_queryset(
             fx_permission_info=self.fx_permission_info,
             course_ids=[course_id],
@@ -129,12 +141,17 @@ class CourseLearnerMetaView(FXViewRoleInfoMixin, APIView):
             status=http_status.HTTP_404_NOT_FOUND,
         )
 
+    @staticmethod
+    def _meta_response(course_key: CourseKey) -> Response:
+        """The stored meta of the course plus its goals (one modulestore read)"""
+        return Response({**CourseLearnerMeta.get_meta(course_key), 'goals': get_course_goals(course_key)})
+
     def get(self, request: Any, course_id: str, *args: Any, **kwargs: Any) -> Response:
         """GET /api/fx/courses/v1/meta/<course_id>/"""
         course_key = self._accessible_course_key(course_id)
         if not course_key:
             return self._not_found(course_id)
-        return Response(CourseLearnerMeta.get_meta(course_key))
+        return self._meta_response(course_key)
 
     def put(self, request: Any, course_id: str, *args: Any, **kwargs: Any) -> Response:
         """PUT /api/fx/courses/v1/meta/<course_id>/"""
@@ -146,11 +163,14 @@ class CourseLearnerMetaView(FXViewRoleInfoMixin, APIView):
         if not course_key:
             return self._not_found(course_id)
 
+        # An optional field that is not sent keeps its stored value (checked on the request data: a form-encoded
+        # request would otherwise read a missing boolean as False)
         CourseLearnerMeta.set_meta(
             course_key,
             level=serializer.validated_data['level'],
             learning_mode=serializer.validated_data['learning_mode'],
             user=request.user,
+            **{field: serializer.validated_data[field] for field in self.optional_fields if field in request.data},
         )
         invalidate_course_catalog(course_key)
-        return Response(CourseLearnerMeta.get_meta(course_key))
+        return self._meta_response(course_key)
